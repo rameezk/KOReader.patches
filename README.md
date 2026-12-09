@@ -66,12 +66,20 @@ those entries as chapters too.
 
 ### Wi-Fi
 
-Actions like syncing need the network, so before firing the patch makes sure Wi-Fi is connected:
+Actions like syncing need the network, so before firing the patch makes sure Wi-Fi is connected.
+The trigger always waits until the first page of the new chapter is on screen:
 
 - If Wi-Fi is already connected, it fires straight away and leaves Wi-Fi on.
 - If Wi-Fi is off, it turns Wi-Fi on without asking, waits for a connection, fires, and turns Wi-Fi
   off again `WIFI_GRACE_SECONDS` after the last chapter end. Several chapter ends inside that window
   keep Wi-Fi on and turn it off once.
+- On Kobo, Kindle and Cervantes it connects in the background, the same way KOReader restores
+  Wi-Fi after the device wakes, so you can keep reading while it connects. This joins the networks
+  the device itself knows about, so if Wi-Fi does not come back on its own after sleep, the
+  trigger may fire without a connection. On other devices KOReader shows "Connecting to Wi-Fi…"
+  and waits for the connection before you can turn the page.
+- It closes KOReader's "Connected to network" message before the profile runs, so the profile's
+  actions reach the book rather than the message.
 - If there is no connection within `WIFI_TIMEOUT_SECONDS`, it fires anyway and still turns Wi-Fi
   off afterwards.
 - If you turn Wi-Fi off yourself, or the device goes to sleep, it cancels its own turn-off.
@@ -90,7 +98,7 @@ Edit the constants at the top of the file:
 | `MIN_CHAPTER_PAGES` | `3` | Chapters shorter than this never fire. Filters out covers, dedications and other short sections |
 | `MAX_STEP` | `2` | Largest forward jump in pages still treated as a page turn. Covers two-page mode |
 | `ENSURE_WIFI` | `true` | Make sure Wi-Fi is connected before firing |
-| `WIFI_TIMEOUT_SECONDS` | `20` | How long to wait for a connection before firing anyway |
+| `WIFI_TIMEOUT_SECONDS` | `30` | How long to wait for a connection before firing anyway |
 | `WIFI_GRACE_SECONDS` | `30` | How long to keep Wi-Fi on after firing before turning it back off |
 
 ### Companion patch

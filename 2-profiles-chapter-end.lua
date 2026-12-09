@@ -13,11 +13,12 @@ local TOC_DEPTH = 1
 local MIN_CHAPTER_PAGES = 3
 local MAX_STEP = 2
 local ENSURE_WIFI = true
-local WIFI_TIMEOUT_SECONDS = 20
+local WIFI_TIMEOUT_SECONDS = 30
 local WIFI_GRACE_SECONDS = 30
 
 local EVENT_NAME = "ChapterEnd"
 local LOG_PREFIX = "ChapterEnd:"
+local WIFI_POLL_SECONDS = 0.5
 
 local wifi = {
     session = nil,
@@ -30,8 +31,25 @@ local function unschedule(task)
     end
 end
 
+local function dismissNetworkMessage()
+    local widget = UIManager:getTopmostVisibleWidget()
+    if widget and widget.tag == "NetworkMgr" then
+        UIManager:close(widget)
+    end
+end
+
 local function broadcastChapterEnd()
+    dismissNetworkMessage()
     UIManager:broadcastEvent(Event:new(EVENT_NAME))
+end
+
+local function connectionSettled()
+    return NetworkMgr:isWifiOn() and NetworkMgr:isConnected()
+        and not NetworkMgr.pending_connection and not NetworkMgr.pending_connectivity_check
+end
+
+local function canRestoreInBackground()
+    return Device:hasWifiRestore() and type(NetworkMgr.restoreWifiAsync) == "function"
 end
 
 function wifi:cancel(reason)
@@ -40,6 +58,7 @@ function wifi:cancel(reason)
         return
     end
     unschedule(session.timeout_task)
+    unschedule(session.poll_task)
     unschedule(session.off_task)
     if session.pending > 0 then
         logger.dbg(LOG_PREFIX, "dropping", session.pending, "pending fire(s):", reason)
@@ -79,6 +98,7 @@ function wifi:connectDone(session, connected)
     end
     session.connecting = false
     unschedule(session.timeout_task)
+    unschedule(session.poll_task)
     if not connected then
         logger.warn(LOG_PREFIX, "no Wi-Fi connection within", WIFI_TIMEOUT_SECONDS, "seconds, firing anyway")
         if session.info then
@@ -111,7 +131,7 @@ function wifi:fire()
     end
 
     local wifi_was_on = NetworkMgr:isWifiOn() and true or false
-    if wifi_was_on and NetworkMgr:isConnected() then
+    if wifi_was_on and connectionSettled() then
         broadcastChapterEnd()
         return
     end
@@ -127,6 +147,35 @@ function wifi:fire()
     end
     UIManager:scheduleIn(WIFI_TIMEOUT_SECONDS, session.timeout_task)
 
+    if canRestoreInBackground() then
+        self:restoreInBackground(session)
+    else
+        self:connectInForeground(session)
+    end
+end
+
+function wifi:restoreInBackground(session)
+    if NetworkMgr:isWifiOn() or NetworkMgr.pending_connection or NetworkMgr.pending_connectivity_check then
+        logger.dbg(LOG_PREFIX, "Wi-Fi is already connecting, waiting for it before firing")
+    else
+        logger.dbg(LOG_PREFIX, "restoring Wi-Fi in the background before firing")
+        NetworkMgr:restoreWifiAsync()
+        NetworkMgr:scheduleConnectivityCheck()
+    end
+    session.poll_task = function()
+        if self.session ~= session or not session.connecting then
+            return
+        end
+        if connectionSettled() and NetworkMgr:isOnline() then
+            self:connectDone(session, true)
+        else
+            UIManager:scheduleIn(WIFI_POLL_SECONDS, session.poll_task)
+        end
+    end
+    UIManager:scheduleIn(WIFI_POLL_SECONDS, session.poll_task)
+end
+
+function wifi:connectInForeground(session)
     logger.dbg(LOG_PREFIX, "connecting to Wi-Fi before firing")
     local result = NetworkMgr:turnOnWifiAndWaitForConnection(function()
         self:connectDone(session, true)
@@ -309,7 +358,9 @@ function ChapterEndDetector:onPageChanged(new_page)
     logger.dbg(LOG_PREFIX, "firing on page", last_page, "->", new_page,
         "from", self.ui.toc:getTocTitleByPage(last_page),
         "to", self.ui.toc:getTocTitleByPage(new_page))
-    wifi:fire()
+    UIManager:tickAfterNext(function()
+        wifi:fire()
+    end)
 end
 
 function ChapterEndDetector:onPageUpdate(new_page)
