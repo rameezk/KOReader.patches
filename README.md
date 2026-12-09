@@ -82,7 +82,15 @@ The trigger always waits until the first page of the new chapter is on screen:
   actions reach the book rather than the message.
 - If there is no connection within `WIFI_TIMEOUT_SECONDS`, it fires anyway and still turns Wi-Fi
   off afterwards.
-- If you turn Wi-Fi off yourself, or the device goes to sleep, it cancels its own turn-off.
+- If you turn Wi-Fi off yourself, it cancels its own turn-off.
+- If the device goes to sleep (closing the cover or pressing the power button) while the trigger
+  is still waiting for Wi-Fi, the device stays awake behind the sleep screen until it is online,
+  runs the profile, waits `SLEEP_SYNC_SECONDS` for the actions to finish, turns Wi-Fi off and
+  then sleeps. Anything the actions showed over the sleep screen is closed first. If there is no
+  connection within `WIFI_TIMEOUT_SECONDS`, it skips the profile and sleeps. If you wake the
+  device during this, it carries on as if you never put it to sleep. This works on devices where
+  KOReader handles sleep itself and can connect in the background (Kobo, Cervantes); elsewhere the
+  pending trigger is dropped when the device sleeps.
 - On devices where KOReader cannot switch Wi-Fi (such as Android), it fires straight away.
 
 Set `ENSURE_WIFI = false` to never touch Wi-Fi.
@@ -100,6 +108,7 @@ Edit the constants at the top of the file:
 | `ENSURE_WIFI` | `true` | Make sure Wi-Fi is connected before firing |
 | `WIFI_TIMEOUT_SECONDS` | `30` | How long to wait for a connection before firing anyway |
 | `WIFI_GRACE_SECONDS` | `30` | How long to keep Wi-Fi on after firing before turning it back off |
+| `SLEEP_SYNC_SECONDS` | `10` | When the device was put to sleep while waiting for Wi-Fi, how long to let the profile's actions run before sleeping |
 
 ### Companion patch
 

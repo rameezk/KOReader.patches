@@ -15,6 +15,7 @@ local MAX_STEP = 2
 local ENSURE_WIFI = true
 local WIFI_TIMEOUT_SECONDS = 30
 local WIFI_GRACE_SECONDS = 30
+local SLEEP_SYNC_SECONDS = 10
 
 local EVENT_NAME = "ChapterEnd"
 local LOG_PREFIX = "ChapterEnd:"
@@ -52,6 +53,23 @@ local function canRestoreInBackground()
     return Device:hasWifiRestore() and type(NetworkMgr.restoreWifiAsync) == "function"
 end
 
+local function canHoldSleep()
+    return canRestoreInBackground() and Device:canSuspend() and not Device:isKindle()
+        and type(Device.rescheduleSuspend) == "function"
+end
+
+local function closeWidgetsAbove(widget)
+    local top = UIManager:getTopmostVisibleWidget()
+    while top and top ~= widget and UIManager:isWidgetShown(widget) do
+        UIManager:close(top)
+        local next_top = UIManager:getTopmostVisibleWidget()
+        if next_top == top then
+            break
+        end
+        top = next_top
+    end
+end
+
 function wifi:cancel(reason)
     local session = self.session
     if not session then
@@ -66,6 +84,67 @@ function wifi:cancel(reason)
         logger.dbg(LOG_PREFIX, "cancelling Wi-Fi restore:", reason)
     end
     self.session = nil
+    if session.sleeping then
+        self:endSleep(session)
+    end
+end
+
+function wifi:holdSleep(session)
+    UIManager:unschedule(Device.suspend)
+    if not session.sleeping then
+        session.sleeping = true
+        session.screensaver = UIManager:getTopmostVisibleWidget()
+        local ui = require("apps/reader/readerui").instance
+        if ui then
+            session.ui = ui
+            session.ui_was_always_active = ui.is_always_active
+            ui.is_always_active = true
+        end
+    end
+    logger.dbg(LOG_PREFIX, "device is going to sleep, syncing first")
+    unschedule(session.timeout_task)
+    UIManager:scheduleIn(WIFI_TIMEOUT_SECONDS, session.timeout_task)
+    self:restoreInBackground(session)
+end
+
+function wifi.releaseSleep(_, session)
+    unschedule(session.sleep_task)
+    session.sleep_task = nil
+    if session.ui then
+        session.ui.is_always_active = session.ui_was_always_active
+        session.ui = nil
+    end
+    session.sleeping = false
+end
+
+function wifi:endSleep(session)
+    local screensaver = session.screensaver
+    self:releaseSleep(session)
+    if not Device.screen_saver_mode then
+        return
+    end
+    if screensaver then
+        closeWidgetsAbove(screensaver)
+    end
+    if NetworkMgr:isWifiOn() then
+        self.disabling = true
+        NetworkMgr:disableWifi(function()
+            self.disabling = false
+        end)
+    end
+    logger.dbg(LOG_PREFIX, "going back to sleep")
+    Device:rescheduleSuspend()
+end
+
+function wifi:finishSleep(session, delay)
+    session.sleep_task = function()
+        if self.session ~= session then
+            return
+        end
+        self.session = nil
+        self:endSleep(session)
+    end
+    UIManager:scheduleIn(delay, session.sleep_task)
 end
 
 function wifi:scheduleRestore()
@@ -99,18 +178,33 @@ function wifi:connectDone(session, connected)
     session.connecting = false
     unschedule(session.timeout_task)
     unschedule(session.poll_task)
+    if session.sleeping then
+        if connected then
+            self:broadcastPending(session)
+            self:finishSleep(session, SLEEP_SYNC_SECONDS)
+        else
+            logger.warn(LOG_PREFIX, "no Wi-Fi connection within", WIFI_TIMEOUT_SECONDS, "seconds, skipping the sync and going back to sleep")
+            session.pending = 0
+            self:finishSleep(session, 0)
+        end
+        return
+    end
     if not connected then
         logger.warn(LOG_PREFIX, "no Wi-Fi connection within", WIFI_TIMEOUT_SECONDS, "seconds, firing anyway")
         if session.info then
             UIManager:close(session.info)
         end
     end
+    self:broadcastPending(session)
+    self:scheduleRestore()
+end
+
+function wifi.broadcastPending(_, session)
     local pending = session.pending
     session.pending = 0
     for _ = 1, pending do
         broadcastChapterEnd()
     end
-    self:scheduleRestore()
 end
 
 function wifi:fire()
@@ -147,7 +241,9 @@ function wifi:fire()
     end
     UIManager:scheduleIn(WIFI_TIMEOUT_SECONDS, session.timeout_task)
 
-    if canRestoreInBackground() then
+    if Device.screen_saver_mode and canHoldSleep() then
+        self:holdSleep(session)
+    elseif canRestoreInBackground() then
         self:restoreInBackground(session)
     else
         self:connectInForeground(session)
@@ -155,6 +251,7 @@ function wifi:fire()
 end
 
 function wifi:restoreInBackground(session)
+    unschedule(session.poll_task)
     if NetworkMgr:isWifiOn() or NetworkMgr.pending_connection or NetworkMgr.pending_connectivity_check then
         logger.dbg(LOG_PREFIX, "Wi-Fi is already connecting, waiting for it before firing")
     else
@@ -188,7 +285,29 @@ function wifi:connectInForeground(session)
 end
 
 function wifi:onSuspend()
+    local session = self.session
+    if session and session.connecting and canHoldSleep() then
+        UIManager:nextTick(function()
+            if self.session == session and session.connecting then
+                self:holdSleep(session)
+            end
+        end)
+        return
+    end
     self:cancel("device is suspending")
+end
+
+function wifi:onResume()
+    local session = self.session
+    if not session or not session.sleeping then
+        return
+    end
+    logger.dbg(LOG_PREFIX, "device woke up while syncing, carrying on")
+    local fired = session.sleep_task ~= nil
+    self:releaseSleep(session)
+    if fired then
+        self:scheduleRestore()
+    end
 end
 
 function wifi:onNetworkDisconnecting()
@@ -393,6 +512,10 @@ end
 
 function ChapterEndDetector.onSuspend()
     wifi:onSuspend()
+end
+
+function ChapterEndDetector.onResume()
+    wifi:onResume()
 end
 
 function ChapterEndDetector.onNetworkDisconnecting()
