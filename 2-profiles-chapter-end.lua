@@ -39,6 +39,15 @@ local function dismissNetworkMessage()
     end
 end
 
+local function restoreWifiWasOn(session)
+    NetworkMgr.wifi_was_on = session.wifi_was_remembered
+    if session.wifi_was_remembered then
+        G_reader_settings:makeTrue("wifi_was_on")
+    else
+        G_reader_settings:makeFalse("wifi_was_on")
+    end
+end
+
 local function broadcastChapterEnd()
     dismissNetworkMessage()
     UIManager:broadcastEvent(Event:new(EVENT_NAME))
@@ -132,6 +141,7 @@ function wifi:endSleep(session)
             self.disabling = false
         end)
     end
+    restoreWifiWasOn(session)
     logger.dbg(LOG_PREFIX, "going back to sleep")
     Device:rescheduleSuspend()
 end
@@ -159,14 +169,14 @@ function wifi:scheduleRestore()
             return
         end
         self.session = nil
-        if not NetworkMgr:isWifiOn() then
-            return
+        if NetworkMgr:isWifiOn() then
+            logger.dbg(LOG_PREFIX, "grace window over, turning Wi-Fi off")
+            self.disabling = true
+            NetworkMgr:disableWifi(function()
+                self.disabling = false
+            end)
         end
-        logger.dbg(LOG_PREFIX, "grace window over, turning Wi-Fi off")
-        self.disabling = true
-        NetworkMgr:disableWifi(function()
-            self.disabling = false
-        end)
+        restoreWifiWasOn(session)
     end
     UIManager:scheduleIn(WIFI_GRACE_SECONDS, session.off_task)
 end
@@ -232,6 +242,7 @@ function wifi:fire()
 
     session = {
         wifi_was_on = wifi_was_on,
+        wifi_was_remembered = NetworkMgr.wifi_was_on and true or false,
         connecting = true,
         pending = 1,
     }
@@ -295,6 +306,9 @@ function wifi:onSuspend()
         return
     end
     self:cancel("device is suspending")
+    if session and not session.wifi_was_on then
+        restoreWifiWasOn(session)
+    end
 end
 
 function wifi:onResume()
