@@ -6,6 +6,12 @@
 | --- | --- |
 | [`2-profiles-chapter-end.lua`](2-profiles-chapter-end.lua) | Adds an "on chapter end" auto-execute trigger to Profiles |
 
+It also has user style tweaks, in [`styletweaks/`](styletweaks):
+
+| Style tweak | What it does |
+| --- | --- |
+| [Fix cramped unindented paragraphs](styletweaks/Fix%20cramped%20unindented%20paragraphs.css) | Spaces and indents paragraphs in books that mark them up as `<div>` instead of `<p>` |
+
 ## Installing a patch
 
 1. Create a `patches` folder inside your KOReader folder (for example `koreader/patches/` on a
@@ -120,6 +126,19 @@ that. This patch works without it.
 In the file browser, turn on **Tools → More tools → Developer options → Enable debug logging** and
 restart KOReader. Lines starting with `ChapterEnd:` in `crash.log` show each fire, with the page
 numbers and the chapter titles on both sides of the boundary.
+
+## Style tweaks
+
+KOReader lists each `.css` file in `koreader/styletweaks/` under **Style tweaks → User style
+tweaks**, named after the file. Copy a file there and restart KOReader. Then turn the tweak on for
+one book by tapping it, or for all books by long-pressing it.
+
+### Fix cramped unindented paragraphs
+
+Some EPUBs mark up paragraphs as `<div>` instead of `<p>`, so the built-in paragraph tweaks miss
+them and the text runs together with no spacing or indent. This tweak gives every `<div>` a 1em
+first-line indent and a 0.5em gap below. It affects every `<div>`, including title pages and
+image wrappers, so turn it on only for the books that need it.
 
 ## License
 
