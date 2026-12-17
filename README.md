@@ -71,20 +71,22 @@ waits until the first page of the new chapter is on screen.
 - If Wi-Fi is off, it turns Wi-Fi on without asking, fires once connected, and turns Wi-Fi off
   `WIFI_GRACE_SECONDS` after the last chapter end. Chapter ends inside that window keep Wi-Fi on.
 - On Kobo, Kindle and Cervantes it connects in the background and you can keep reading. It only
-  joins networks the device already knows, so if Wi-Fi does not reconnect on its own after sleep,
-  the trigger may fire without a connection. On other devices KOReader shows "Connecting to
+  joins networks the device already knows. On other devices KOReader shows "Connecting to
   Wi-Fi…" and blocks page turns until it connects.
-- If there is no connection within `WIFI_TIMEOUT_SECONDS`, it fires anyway and still turns Wi-Fi
-  off afterwards.
+- If it cannot connect, it skips the profile and turns Wi-Fi off again. It gives up after
+  `WIFI_TIMEOUT_SECONDS`, or sooner on Kobo and Cervantes once the device stops trying to join a
+  known network (about 15 seconds).
+- After a failed connection it does not try again for `WIFI_RETRY_SECONDS`, so chapter ends away
+  from known networks do not keep switching Wi-Fi on. Chapter ends in that time are skipped
+  unless Wi-Fi is already connected. Connecting to Wi-Fi yourself ends the wait early.
 - If you turn Wi-Fi off yourself, it does not turn it off again later.
 - On devices where KOReader cannot switch Wi-Fi (such as Android), it fires straight away.
 
 If the device goes to sleep while the trigger is waiting for Wi-Fi:
 
 - On Kobo and Cervantes it stays awake behind the sleep screen until it connects, runs the
-  profile, waits `SLEEP_SYNC_SECONDS`, turns Wi-Fi off and sleeps. With no connection within
-  `WIFI_TIMEOUT_SECONDS` it skips the profile and sleeps. Waking the device in the meantime
-  carries on as if it never slept.
+  profile, waits `SLEEP_SYNC_SECONDS`, turns Wi-Fi off and sleeps. If it cannot connect it skips
+  the profile and sleeps. Waking the device in the meantime carries on as if it never slept.
 - On other devices the pending trigger is dropped.
 
 Set `ENSURE_WIFI = false` to leave Wi-Fi alone.
@@ -102,6 +104,7 @@ Edit the constants at the top of the file:
 | `ENSURE_WIFI` | `true` | Connect to Wi-Fi before firing |
 | `WIFI_TIMEOUT_SECONDS` | `30` | How long to wait for a connection |
 | `WIFI_GRACE_SECONDS` | `30` | How long Wi-Fi stays on after firing before it is turned off |
+| `WIFI_RETRY_SECONDS` | `600` | How long to wait after a failed connection before trying again |
 | `SLEEP_SYNC_SECONDS` | `10` | How long the profile's actions get to run before the device goes back to sleep |
 
 ### Companion patch

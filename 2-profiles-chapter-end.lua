@@ -15,6 +15,7 @@ local MAX_STEP = 2
 local ENSURE_WIFI = true
 local WIFI_TIMEOUT_SECONDS = 30
 local WIFI_GRACE_SECONDS = 30
+local WIFI_RETRY_SECONDS = 600
 local SLEEP_SYNC_SECONDS = 10
 
 local EVENT_NAME = "ChapterEnd"
@@ -24,6 +25,7 @@ local WIFI_POLL_SECONDS = 0.5
 local wifi = {
     session = nil,
     disabling = false,
+    failed_at = nil,
 }
 
 local function unschedule(task)
@@ -188,25 +190,49 @@ function wifi:connectDone(session, connected)
     session.connecting = false
     unschedule(session.timeout_task)
     unschedule(session.poll_task)
-    if session.sleeping then
-        if connected then
-            self:broadcastPending(session)
-            self:finishSleep(session, SLEEP_SYNC_SECONDS)
-        else
-            logger.warn(LOG_PREFIX, "no Wi-Fi connection within", WIFI_TIMEOUT_SECONDS, "seconds, skipping the sync and going back to sleep")
-            session.pending = 0
-            self:finishSleep(session, 0)
-        end
+    if not connected then
+        self:connectFailed(session)
         return
     end
-    if not connected then
-        logger.warn(LOG_PREFIX, "no Wi-Fi connection within", WIFI_TIMEOUT_SECONDS, "seconds, firing anyway")
-        if session.info then
-            UIManager:close(session.info)
-        end
-    end
+    self.failed_at = nil
     self:broadcastPending(session)
-    self:scheduleRestore()
+    if session.sleeping then
+        self:finishSleep(session, SLEEP_SYNC_SECONDS)
+    else
+        self:scheduleRestore()
+    end
+end
+
+function wifi:connectFailed(session)
+    logger.warn(LOG_PREFIX, "could not connect to Wi-Fi, skipping", session.pending,
+        "fire(s) and not trying again for", WIFI_RETRY_SECONDS, "seconds")
+    session.pending = 0
+    self.failed_at = os.time()
+    if session.checking then
+        NetworkMgr:unscheduleConnectivityCheck()
+    end
+    if session.info then
+        UIManager:close(session.info)
+    end
+    if session.sleeping then
+        self:finishSleep(session, 0)
+        return
+    end
+    self.session = nil
+    if not session.wifi_was_on then
+        if NetworkMgr:isWifiOn() then
+            self.disabling = true
+            NetworkMgr:disableWifi(function()
+                self.disabling = false
+            end)
+        end
+        restoreWifiWasOn(session)
+    end
+    NetworkMgr:queryNetworkState()
+end
+
+function wifi:recentlyFailed()
+    return self.failed_at ~= nil and os.time() - self.failed_at < WIFI_RETRY_SECONDS
 end
 
 function wifi.broadcastPending(_, session)
@@ -240,6 +266,11 @@ function wifi:fire()
         return
     end
 
+    if self:recentlyFailed() then
+        logger.dbg(LOG_PREFIX, "Wi-Fi failed to connect recently, skipping")
+        return
+    end
+
     session = {
         wifi_was_on = wifi_was_on,
         wifi_was_remembered = NetworkMgr.wifi_was_on and true or false,
@@ -269,13 +300,21 @@ function wifi:restoreInBackground(session)
         logger.dbg(LOG_PREFIX, "restoring Wi-Fi in the background before firing")
         NetworkMgr:restoreWifiAsync()
         NetworkMgr:scheduleConnectivityCheck()
+        session.checking = true
     end
     session.poll_task = function()
         if self.session ~= session or not session.connecting then
             return
         end
-        if connectionSettled() and NetworkMgr:isOnline() then
+        local wifi_on = NetworkMgr:isWifiOn()
+        if wifi_on then
+            session.saw_wifi = true
+        end
+        if wifi_on and connectionSettled() and NetworkMgr:isOnline() then
             self:connectDone(session, true)
+        elseif session.saw_wifi and not wifi_on and not NetworkMgr.pending_connection then
+            logger.dbg(LOG_PREFIX, "Wi-Fi gave up on connecting")
+            self:connectDone(session, false)
         else
             UIManager:scheduleIn(WIFI_POLL_SECONDS, session.poll_task)
         end
@@ -322,6 +361,10 @@ function wifi:onResume()
     if fired then
         self:scheduleRestore()
     end
+end
+
+function wifi:onNetworkConnected()
+    self.failed_at = nil
 end
 
 function wifi:onNetworkDisconnecting()
@@ -530,6 +573,10 @@ end
 
 function ChapterEndDetector.onResume()
     wifi:onResume()
+end
+
+function ChapterEndDetector.onNetworkConnected()
+    wifi:onNetworkConnected()
 end
 
 function ChapterEndDetector.onNetworkDisconnecting()
