@@ -294,6 +294,7 @@ end
 
 function wifi:restoreInBackground(session)
     unschedule(session.poll_task)
+    session.saw_wifi = false
     if NetworkMgr:isWifiOn() or NetworkMgr.pending_connection or NetworkMgr.pending_connectivity_check then
         logger.dbg(LOG_PREFIX, "Wi-Fi is already connecting, waiting for it before firing")
     else
