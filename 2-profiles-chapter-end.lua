@@ -338,6 +338,8 @@ end
 function wifi:onSuspend()
     local session = self.session
     if session and session.connecting and canHoldSleep() then
+        unschedule(session.poll_task)
+        unschedule(session.timeout_task)
         UIManager:nextTick(function()
             if self.session == session and session.connecting then
                 self:holdSleep(session)
